@@ -26,6 +26,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/eventcontract"
 )
 
 // resolveTextFlag picks between a `--<name>` inline value, a `--<name>-stdin`
@@ -748,6 +749,7 @@ func init() {
 	issueUpdateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) for this sub-issue; see `issue create --stage`")
 	issueUpdateCmd.Flags().Float64("position", 0, "Ordering position within the board column (lower sorts first); prefer `issue reorder` for relative moves")
 	issueUpdateCmd.Flags().Bool("no-start", false, "Apply the update without starting an agent run")
+	issueUpdateCmd.Flags().Bool("handoff", false, "Write and verify status and assignee together (optionally move project); with --no-start, refuse other active runs or update wakeups")
 	issueUpdateCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID) and cancel it; --status, if given, must be cancelled, and description/attachment changes must go in a separate update")
 	issueUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -2009,12 +2011,16 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	noStart, _ := cmd.Flags().GetBool("no-start")
+	handoff, _ := cmd.Flags().GetBool("handoff")
 	statusChanged := cmd.Flags().Changed("status")
 	statusFlag, _ := cmd.Flags().GetString("status")
 	if statusChanged {
 		if err := validateIssueStatus(statusFlag); err != nil {
 			return err
 		}
+	}
+	if handoff && (!statusChanged || !(cmd.Flags().Changed("assignee") || cmd.Flags().Changed("assignee-id"))) {
+		return fmt.Errorf("--handoff requires --status and --assignee or --assignee-id")
 	}
 	priorityChanged := cmd.Flags().Changed("priority")
 	priorityFlag, _ := cmd.Flags().GetString("priority")
@@ -2150,6 +2156,67 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		body["position"] = v
 	}
 
+	if handoff {
+		if strVal(body, "assignee_id") == "" || len(attachmentPaths) > 0 || prAutoCompleteDisabled != nil {
+			return fmt.Errorf("--handoff updates only status, assignee, and optionally project")
+		}
+		for field := range body {
+			switch field {
+			case "status", "assignee_id", "assignee_type", "project_id":
+			default:
+				return fmt.Errorf("--handoff updates only status, assignee, and optionally project")
+			}
+		}
+		var current struct {
+			Revision int64 `json:"revision"`
+		}
+		path := "/api/issues/" + url.PathEscape(issueRef.ID)
+		if err := client.GetJSON(ctx, path, &current); err != nil {
+			return fmt.Errorf("read issue before handoff: %w", err)
+		}
+		if current.Revision <= 0 {
+			return fmt.Errorf("cannot verify the current revision of %s; handoff not written", issueRef.Display)
+		}
+		body["expected_revision"] = current.Revision
+		if noStart {
+			var runs []struct {
+				ID string `json:"id"`
+			}
+			headers, err := client.GetJSONWithHeaders(ctx, path+"/task-runs?active=true", &runs)
+			if err != nil {
+				return fmt.Errorf("check active runs before handoff: %w", err)
+			}
+			if headers.Get(headerActiveRunsTruncated) == "true" {
+				return fmt.Errorf("cannot confirm active runs on %s; handoff not written", issueRef.Display)
+			}
+			for _, run := range runs {
+				if client.TaskID == "" || run.ID != client.TaskID {
+					return fmt.Errorf("%s has another active run; handoff not written", issueRef.Display)
+				}
+			}
+			var rules []struct {
+				Enabled    bool     `json:"enabled"`
+				Kind       string   `json:"kind"`
+				EventTypes []string `json:"event_types"`
+			}
+			if err := client.GetJSON(ctx, path+"/wakeups", &rules); err != nil {
+				return fmt.Errorf("check wakeups before handoff: %w", err)
+			}
+			for _, rule := range rules {
+				if !rule.Enabled || rule.Kind != "event" {
+					continue
+				}
+				for _, event := range rule.EventTypes {
+					switch event {
+					case eventcontract.EventIssueUpdated, eventcontract.EventIssueStatusChanged,
+						eventcontract.EventIssueAssigneeChanged, eventcontract.EventIssueProjectChanged:
+						return fmt.Errorf("%s has an enabled %s wakeup; handoff not written", issueRef.Display, event)
+					}
+				}
+			}
+		}
+	}
+
 	if len(body) == 0 && len(attachmentPaths) == 0 && prAutoCompleteDisabled == nil {
 		return fmt.Errorf("no fields to update; use flags like --title, --status, --priority, --assignee, etc.")
 	}
@@ -2220,6 +2287,17 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		result, err = fetchIssue(ctx, client, issueRef.ID)
 		if err != nil {
 			return err
+		}
+	}
+	if handoff {
+		persisted, err := fetchIssue(ctx, client, issueRef.ID)
+		if err != nil {
+			return fmt.Errorf("handoff write accepted for %s, but readback failed; check before retrying: %w", issueRef.Display, err)
+		}
+		for _, field := range []string{"status", "assignee_id", "assignee_type", "project_id"} {
+			if want, set := body[field]; set && (!reflect.DeepEqual(result[field], want) || !reflect.DeepEqual(persisted[field], want)) {
+				return fmt.Errorf("handoff readback for %s does not confirm %s; check before retrying", issueRef.Display, field)
+			}
 		}
 	}
 	if duplicateOf != "" {
