@@ -129,7 +129,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				// below erases what the client asked for. Silently
 				// swapping the target let a request for workspace B run
 				// against A (GitHub #9403).
-				if checkTaskTokenWorkspaceTarget(w, r, queries, boundWorkspaceID) {
+				if CheckAgentWorkspaceTarget(w, r, queries, boundWorkspaceID) {
 					return
 				}
 				r.Header.Set("X-User-ID", userID)

@@ -17,7 +17,7 @@ import (
 // conflicts so clients see one error for one condition.
 const errTaskTokenWorkspaceMismatch = "task token is bound to a different workspace"
 
-// checkTaskTokenWorkspaceTarget rejects a task-token request whose explicit
+// CheckAgentWorkspaceTarget rejects an agent token request whose explicit
 // workspace selectors disagree with the token's bound workspace (GitHub
 // #9403).
 //
@@ -42,7 +42,7 @@ const errTaskTokenWorkspaceMismatch = "task token is bound to a different worksp
 //   - 404 unknown workspace slug
 //   - 403 selector resolves to a different workspace than the token's
 //   - 500 slug lookup failed for a reason other than "not found"
-func checkTaskTokenWorkspaceTarget(w http.ResponseWriter, r *http.Request, queries *db.Queries, boundWorkspaceID string) bool {
+func CheckAgentWorkspaceTarget(w http.ResponseWriter, r *http.Request, queries *db.Queries, boundWorkspaceID string) bool {
 	// r.URL.Query() silently drops pairs it cannot decode (bad percent
 	// escapes, unencoded ';'), so `workspace_slug=ws-b%zz` would look like
 	// "no selector" and fall through to the bound workspace. Parse strictly

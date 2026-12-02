@@ -1783,6 +1783,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/tasks/{id}/plugin-mcp/{contributionId}/credential", h.ResolvePluginMCPCredential)
 
 		r.Post("/runtimes/{runtimeId}/tasks/claim", h.ClaimTaskByRuntime)
+		r.Post("/runtimes/{runtimeId}/agents/{agentId}/service-token", h.MintAgentServiceToken)
 		// Canonical machine-level batch claim (MUL-4257). `/claim` is a
 		// transitional alias; the daemon coordinator targets the canonical
 		// path.
@@ -1823,6 +1824,47 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		r.Post("/runtimes/{runtimeId}/recover-orphans", h.RecoverOrphanedTasks)
 		r.Post("/tasks/{taskId}/session", h.PinTaskSession)
+	})
+
+	r.Route("/api/agent-service", func(r chi.Router) {
+		r.Use(middleware.AgentServiceAuth(queries))
+		r.Use(middleware.RequireWorkspaceMember(queries))
+		r.Get("/issues", h.ListIssues)
+		r.Post("/issues", h.CreateIssue)
+		r.Get("/issues/search", h.SearchIssues)
+		r.Post("/issues/preview-trigger", h.PreviewIssueTrigger)
+		r.Get("/issues/{id}", h.GetIssue)
+		r.Put("/issues/{id}", h.UpdateIssue)
+		r.Get("/issues/{id}/comments", h.ListComments)
+		r.Post("/issues/{id}/comments", h.CreateComment)
+		r.Post("/issues/{id}/comments/trigger-preview", h.PreviewCommentTriggers)
+		r.Get("/issues/{id}/task-runs", h.ListTasksByIssue)
+		r.Get("/issues/{id}/children", h.ListChildIssues)
+		r.Get("/issues/{id}/timeline", h.ListTimeline)
+		r.Get("/issues/{id}/pull-requests", h.ListPullRequestsForIssue)
+		r.Post("/issues/{id}/labels", h.AttachLabel)
+		r.Delete("/issues/{id}/labels/{labelId}", h.DetachLabel)
+		r.Get("/tasks/{taskId}/messages", h.ListTaskMessagesByUser)
+		r.Get("/agents", h.ListAgents)
+		r.Get("/agents/{id}", h.GetAgent)
+		r.Get("/squads", h.ListSquads)
+		r.Get("/squads/{id}", h.GetSquad)
+		r.Get("/squads/{id}/members", h.ListSquadMembers)
+		r.Get("/projects", h.ListProjects)
+		r.Get("/labels", h.ListLabels)
+		r.Get("/issue-statuses", h.ListIssueStatuses)
+		r.Get("/runtimes", h.ListAgentRuntimes)
+		r.Get("/skills", h.ListSkills)
+		r.Get("/skills/{id}", h.GetSkill)
+		r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id")).Get("/workspaces/{id}", h.GetWorkspace)
+		r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id")).Get("/workspaces/{id}/members", h.ListMembersWithUser)
+		r.Group(func(r chi.Router) {
+			r.Use(h.RequireDocsV1)
+			r.Get("/docs", h.ListDocTree)
+			r.Post("/docs", h.CreateDoc)
+			r.Get("/docs/search", h.SearchDocs)
+			r.Get("/docs/{id}", h.GetDoc)
+		})
 	})
 
 	// Public Plugin Action API. This is the stable, globally versioned contract

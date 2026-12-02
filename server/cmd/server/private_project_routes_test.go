@@ -139,6 +139,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 // with the reason.
 var routePrefixesNotProbed = map[string]string{
 	"/api/daemon/":           "daemon credentials: a runtime reaches the runs it executes, scoped by runtime ownership",
+	"/api/agent-service/":    "agent service credentials only; the member routes probe the same handlers",
 	"/v1/":                   "Plugin API: plugin installation tokens only",
 	"/api/plugin-bridge/v1/": "plugin actions need an installed plugin, and the plugin API applies no project visibility yet (left as a decision in #10316)",
 	"/api/webhooks/":         "inbound webhooks, authenticated by their own token or signature",
